@@ -48,6 +48,9 @@ services:
         exec /app/.venv/bin/python src/bot.py
     init: true
     restart: unless-stopped
+    mem_limit: 512m
+    memswap_limit: 640m
+    pids_limit: 128
     networks:
       - layer3
     expose:
@@ -82,6 +85,9 @@ services:
       - "8000"
     init: true
     restart: unless-stopped
+    mem_limit: 1536m
+    memswap_limit: 2g
+    pids_limit: 256
 
   layer3-frontend:
     build:
@@ -95,6 +101,9 @@ services:
       - layer3
     init: true
     restart: unless-stopped
+    mem_limit: 128m
+    memswap_limit: 192m
+    pids_limit: 64
 
 volumes:
   layer3-analysis-cache:
