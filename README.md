@@ -194,6 +194,20 @@ Layer 3 adds two containers:
 - `layer3-backend` — FastAPI API, auth, read-only access to `data/enrichment.sqlite3`, `data/embeddings.sqlite3` and the vault, plus its own writable `layer3-analysis-cache` Docker volume.
 - `layer3-frontend` — nginx serving the Vite SPA and proxying `/api/*` to the backend on the private Docker network.
 
+Both containers belong to the optional Compose profile `web`. The default
+`docker compose up -d` starts only the Telegram bot; Telegram reviews keep
+working without the web interface.
+
+To stop an already running web interface without restarting the bot:
+
+```bash
+docker compose --profile web stop layer3-frontend layer3-backend
+```
+
+The bot continues to save notes, enrich them, sync Git, and generate Telegram
+reviews. Full-review links require the web interface and remain unavailable
+while it is stopped. Stopping these containers preserves their data and volumes.
+
 The backend mounts bot outputs read-only, including the reviews DB and generated posters:
 
 ```yaml
@@ -263,7 +277,7 @@ docker compose logs -f dairy-bot
 Для запуска Layer 3 вместе с ботом:
 
 ```bash
-docker compose up -d --build dairy-bot layer3-backend layer3-frontend
+docker compose --profile web up -d --build dairy-bot layer3-backend layer3-frontend
 docker compose logs -f layer3-backend layer3-frontend
 ```
 

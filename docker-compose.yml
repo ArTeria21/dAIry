@@ -57,6 +57,7 @@ services:
       - "8081"
 
   layer3-backend:
+    profiles: [web]
     build:
       context: .
       dockerfile: web/backend/Dockerfile
@@ -90,6 +91,7 @@ services:
     pids_limit: 256
 
   layer3-frontend:
+    profiles: [web]
     build:
       context: ./web/frontend
     image: dairy-layer3-frontend:latest
