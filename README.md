@@ -1,8 +1,8 @@
 # dAIry
 
-`dAIry` — приватный Telegram-бот для быстрого захвата дневниковых заметок в Obsidian/vault Git-репозиторий.
+`dAIry` — приватный Telegram-бот для быстрого захвата дневниковых заметок в Obsidian: в собственный Git-репозиторий журнала или в папку внутри большего vault.
 
-Текущая версия — это **capture-first** слой. Бот не ведёт опросы, не задаёт Deep Questions и не пишет метрики в Google Sheets. Он принимает текст или голос, сохраняет запись в Markdown, может обогатить заметку LLM-тегами, обновляет TOC и синхронизирует vault через Git.
+Текущая версия — это **capture-first** слой. Бот не ведёт опросы, не задаёт Deep Questions и не пишет метрики в Google Sheets. Он принимает текст или голос, сохраняет запись в Markdown, может обогатить заметку LLM-тегами, по желанию ведёт собственный TOC и синхронизирует журнал через Git (обе функции можно выключить).
 
 По умолчанию каждая запись попадает в заметку сегодняшнего дня. Если нужно дописать прошлый день постфактум, можно один раз выбрать целевую дату командой `/yesterday` или `/day dd-mm-yyyy`. Такой выбор действует только на следующее текстовое сообщение или подтверждённую голосовую заметку, после чего бот снова пишет в сегодняшний день.
 
@@ -15,8 +15,8 @@
 - `/back` отменяет выбранную `/yesterday` или `/day` дату до того, как она будет использована.
 - Файл дня создаётся только при первой реальной записи. Если записей не было, файла за этот день нет.
 - В дневной заметке сохраняются ссылки на ближайший предыдущий и следующий существующий день с записями.
-- Git sync включается через `GIT_ENABLED=true`: бот подтягивает remote перед записью, затем коммитит и пушит изменения.
-- TOC слой включается через `TOC_ENABLED=true`: бот поддерживает `table_of_contents.md` и `.toc_index.json`, включая изменения, добавленные в прошлые дни.
+- Git sync включается через `GIT_ENABLED=true`: бот подтягивает remote перед записью, затем коммитит и пушит изменения. При `GIT_ENABLED=false` бот только пишет файлы и честно отвечает «✅ Сохранено.» — без строк о синхронизации; SSH-ключ не нужен.
+- TOC слой включается через `TOC_ENABLED=true` (по умолчанию выключен): бот поддерживает `table_of_contents.md` и `.toc_index.json`, включая изменения, добавленные в прошлые дни.
 - Enrichment слой включается через `ENRICHMENT_ENABLED=true`: новые записи через бота, включая post-factum записи через `/day` и `/yesterday`, получают note-level mood/topics сразу после сохранения. Ручные правки старых дней обрабатываются тихим watchdog-проходом вместе с TOC.
 - Reviews включаются через `REVIEWS_ENABLED=true`: бот создаёт компактные недельные и месячные обзоры, присылает короткую версию в Telegram, а полный текст публикует в web-интерфейсе.
 - Доступ ограничен одним Telegram-пользователем через `ALLOWED_USER_ID`.
@@ -106,11 +106,12 @@ VOICE_MODEL_NAME=mistralai/voxtral-small-24b-2507
 
 # Vault paths
 JOURNAL_DIR=/data
-HOST_JOURNAL_DIR=/absolute/path/to/your/obsidian/git/repo
+HOST_JOURNAL_DIR=/absolute/path/to/your/journal/folder
 
-# Git over SSH
+# Git (optional). For an SSH remote also enable the override and set the key:
 GIT_ENABLED=true
-SSH_KEY_PATH=/absolute/path/to/private/ssh/key
+# COMPOSE_FILE=docker-compose.yml:docker-compose.git-ssh.yml
+# SSH_KEY_PATH=/absolute/path/to/private/ssh/key
 
 # Runtime
 TIMEZONE=Europe/Vienna
@@ -161,12 +162,12 @@ EDIT_API_TOKEN=
 
 `JOURNAL_DIR` — путь внутри приложения. Для Docker оставляйте `/data`.
 
-`HOST_JOURNAL_DIR` — абсолютный путь на хосте к Obsidian/vault Git-репозиторию. `docker-compose.yml` монтирует его в контейнер как `/data`.
+`HOST_JOURNAL_DIR` — абсолютный путь на хосте к папке журнала. `docker-compose.yml` монтирует его в контейнер как `/data`. При `GIT_ENABLED=true` это должен быть Git-репозиторий; при `GIT_ENABLED=false` — любая папка (пробелы в пути допустимы).
 
-`SSH_KEY_PATH` — абсолютный путь к **файлу** приватного ключа. Это не должна быть директория. Например:
+`SSH_KEY_PATH` — абсолютный путь к **файлу** приватного ключа для Git remote over SSH. Это не должна быть директория. Используется только вместе с override `docker-compose.git-ssh.yml` (см. «Запуск через Docker»). Например:
 
 ```bash
-SSH_KEY_PATH=/Users/artem/.ssh/id_ed25519
+SSH_KEY_PATH=/absolute/path/to/journal_deploy_key
 ```
 
 `LANGUAGE` задаёт язык генеративных LLM-полей: `EN` или `RU`. Настройка влияет на prose-поля вроде note-level `gist`/`mood_evidence`, day-level `summary`/evidence и TOC `summary`; enum-значения `mood`, `topics`, `key_topics` и TOC tags остаются английскими.
@@ -181,11 +182,23 @@ SSH_KEY_PATH=/Users/artem/.ssh/id_ed25519
 ENRICHMENT_ENABLED=false
 ```
 
-Если хотите проверить запись без Git remote, временно поставьте:
+### Журнал внутри большего vault (без собственного Git и TOC)
+
+Если журнал — подпапка vault, который уже синхронизирует и коммитит другой инструмент (например, Syncthing плюс отдельный autosync), а индексирует свой индексатор, выключите собственные Git и TOC бота:
 
 ```bash
+HOST_JOURNAL_DIR=/absolute/path/to/vault/Journal
 GIT_ENABLED=false
+TOC_ENABLED=false
+# COMPOSE_FILE и SSH_KEY_PATH не задаются: ключ в контейнер не монтируется.
 ```
+
+В этом режиме бот:
+
+- пишет только дневные файлы `YYYY/MM/YYYY-MM-DD.md` внутри `JOURNAL_DIR` (Git-репозиторий не нужен);
+- не создаёт `table_of_contents.md` и `.toc_index.json`;
+- отвечает «✅ Сохранено.» / "✅ Saved." без строк о синхронизации;
+- продолжает enrichment (frontmatter `summary`, `mood`, `key_topics`), embeddings и reviews. Пути в SQLite (`data/`) относительны `JOURNAL_DIR`, поэтому при переносе журнала в другую папку на хосте достаточно поменять `HOST_JOURNAL_DIR`, оставив `JOURNAL_DIR=/data`.
 
 ## Layer 3 web analytics
 
@@ -204,7 +217,7 @@ To stop an already running web interface without restarting the bot:
 docker compose --profile web stop layer3-frontend layer3-backend
 ```
 
-The bot continues to save notes, enrich them, sync Git, and generate Telegram
+The bot continues to save notes, enrich them, sync Git (when enabled), and generate Telegram
 reviews. Full-review links require the web interface and remain unavailable
 while it is stopped. Stopping these containers preserves their data and volumes.
 
@@ -264,11 +277,12 @@ Edits use `raw_text_sha256` for optimistic conflict detection. A 409 reloads the
 ## Запуск через Docker
 
 1. Создайте `.env` из `.env.example` или примера выше.
-2. Убедитесь, что `HOST_JOURNAL_DIR` существует и является Git-репозиторием.
-3. Убедитесь, что `SSH_KEY_PATH` указывает на реальный приватный ключ.
-4. Запустите сервис:
+2. Убедитесь, что `HOST_JOURNAL_DIR` существует (при `GIT_ENABLED=true` — и является Git-репозиторием).
+3. Только для Git remote over SSH: добавьте в `.env` `COMPOSE_FILE=docker-compose.yml:docker-compose.git-ssh.yml` и `SSH_KEY_PATH` с реальным приватным ключом. Без override ключ не монтируется (так и нужно при `GIT_ENABLED=false`); если Git включён, а ключа нет, бот стартует и пишет предупреждение в лог.
+4. Проверьте итоговую конфигурацию и запустите сервис:
 
 ```bash
+docker compose config --quiet
 docker compose down
 docker compose up -d --build
 docker compose logs -f dairy-bot
@@ -281,13 +295,13 @@ docker compose --profile web up -d --build dairy-bot layer3-backend layer3-front
 docker compose logs -f layer3-backend layer3-frontend
 ```
 
-Compose монтирует `SSH_KEY_PATH` в контейнер, копирует ключ во временную директорию, выставляет права `0600` и запускает бот через `/app/.venv/bin/python`. Это важно: системный `python` внутри контейнера не содержит зависимости проекта.
+С override `docker-compose.git-ssh.yml` compose монтирует `SSH_KEY_PATH` в контейнер, и стартовый скрипт копирует ключ во временную директорию с правами `0600`; без override ключ не монтируется. В обоих случаях бот запускается через `/app/.venv/bin/python`. Это важно: системный `python` внутри контейнера не содержит зависимости проекта.
 
 SQLite caches bot-owned слоёв монтируются из локальной папки проекта `./data` в контейнерный путь `/app/data`. При стандартных путях metadata будет видна как `data/enrichment.sqlite3`, а общий semantic index — как `data/embeddings.sqlite3`.
 
 Layer 3 читает оба файла как `/bot-data/enrichment.sqlite3` и `/bot-data/embeddings.sqlite3` в режиме read-only и не пишет в bot DB. Проекция, кластеры и labels сохраняются только в Docker volume `layer3-analysis-cache`.
 
-Для Git over SSH также нужен `~/.ssh/known_hosts`; он монтируется автоматически.
+Для Git over SSH также нужен `known_hosts`; override монтирует `SSH_KNOWN_HOSTS_PATH` (по умолчанию `~/.ssh/known_hosts`).
 
 ## Локальный запуск
 
@@ -390,7 +404,7 @@ docker compose up -d --build
 ls -la "$SSH_KEY_PATH"
 ```
 
-Это должен быть файл вроде `id_ed25519`, а не директория. Контейнер сам копирует ключ и ставит права `0600`.
+Это должен быть файл вроде `id_ed25519`, а не директория, и в `COMPOSE_FILE` должен быть подключён `docker-compose.git-ssh.yml`. Контейнер сам копирует ключ и ставит права `0600`.
 
 ### Бот видит неожиданные файлы в `/data`
 
