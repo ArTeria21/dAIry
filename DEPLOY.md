@@ -58,7 +58,8 @@ git log --oneline -5
 TS=$(date +%Y%m%d-%H%M%S)
 BACKUP_DIR="$HOME/backups/dairy-deploy-$TS"
 
-mkdir -p "$BACKUP_DIR"
+mkdir -p "$(dirname "$BACKUP_DIR")"
+mkdir -m 700 "$BACKUP_DIR"   # личные данные: каталог доступен только владельцу
 docker compose stop dairy-bot
 docker compose --profile web stop layer3-backend   # только если используется web
 cp -a data "$BACKUP_DIR/data"
@@ -160,9 +161,9 @@ docker compose ps
 
 1. `cd /path/to/dAIry`
 2. `git pull --ff-only`
-3. `TS=$(date +%Y%m%d-%H%M%S); BACKUP_DIR="$HOME/backups/dairy-deploy-$TS"; mkdir -p "$BACKUP_DIR"`
+3. `TS=$(date +%Y%m%d-%H%M%S); BACKUP_DIR="$HOME/backups/dairy-deploy-$TS"; mkdir -p "$(dirname "$BACKUP_DIR")" && mkdir -m 700 "$BACKUP_DIR"`
 4. `docker compose stop dairy-bot` (и `layer3-backend`, если используется web)
-5. `cp -a data "$BACKUP_DIR/data" && cp -a .env "$BACKUP_DIR/.env"`
+5. `cp -a data "$BACKUP_DIR/data" && cp -a .env "$BACKUP_DIR/.env" && chmod 600 "$BACKUP_DIR/.env"`
 6. `docker compose config --quiet && docker compose config --services`
 7. `docker compose up -d --build dairy-bot` (или `docker compose --profile web up -d --build`)
 8. `docker compose ps` и `docker compose logs --tail=80 dairy-bot`
