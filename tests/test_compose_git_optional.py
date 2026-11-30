@@ -39,7 +39,14 @@ def test_override_adds_key_known_hosts_and_ssh_command():
     assert "/tmp/runtime_ssh/github_ed25519" in service["environment"]["GIT_SSH_COMMAND"]
 
 
-def _run_startup(tmp_path: Path, *, git_enabled: str | None, key: str | None, known_hosts: bool = True):
+def _run_startup(
+    tmp_path: Path,
+    *,
+    git_enabled: str | None,
+    key: str | None,
+    known_hosts: bool = True,
+    unreadable: list[str] | None = None,
+):
     ssh_dir = tmp_path / "ssh"
     runtime = tmp_path / "runtime_ssh"
     ssh_dir.mkdir()
@@ -49,6 +56,8 @@ def _run_startup(tmp_path: Path, *, git_enabled: str | None, key: str | None, kn
         (ssh_dir / "github_ed25519").mkdir()
     if known_hosts:
         (ssh_dir / "known_hosts").write_text("synthetic-host\n")
+    for name in unreadable or []:
+        (ssh_dir / name).chmod(0)
     script = (
         _startup_script()
         .replace("/tmp/runtime_ssh", str(runtime))
@@ -94,6 +103,30 @@ def test_startup_with_key_without_known_hosts_still_starts(tmp_path):
     assert proc.returncode == 0
     assert (runtime / "github_ed25519").exists()
     assert not (runtime / "known_hosts").exists()
+
+
+needs_non_root = pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="root can read chmod 000 files"
+)
+
+
+@needs_non_root
+def test_startup_with_unreadable_key_does_not_start_bot(tmp_path):
+    ssh_key = tmp_path / "ssh" / "github_ed25519"
+    proc, runtime = _run_startup(tmp_path, git_enabled="true", key="file", unreadable=["github_ed25519"])
+    assert proc.returncode != 0
+    assert "BOT_STARTED" not in proc.stdout
+    assert "Cannot read the mounted SSH key" in proc.stderr
+    assert not (runtime / "github_ed25519").exists()
+    assert ssh_key.exists()
+
+
+@needs_non_root
+def test_startup_with_unreadable_known_hosts_does_not_start_bot(tmp_path):
+    proc, _ = _run_startup(tmp_path, git_enabled="true", key="file", unreadable=["known_hosts"])
+    assert proc.returncode != 0
+    assert "BOT_STARTED" not in proc.stdout
+    assert "Cannot read the mounted known_hosts file" in proc.stderr
 
 
 def test_startup_with_key_path_that_is_a_directory_fails_clearly(tmp_path):

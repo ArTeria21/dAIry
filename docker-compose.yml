@@ -35,17 +35,25 @@ services:
       - /bin/sh
       - -lc
       - |
+        set -e
         if [ -e /tmp/ssh/github_ed25519 ]; then
           test -f /tmp/ssh/github_ed25519 || {
             echo "SSH private key is not a file. Set SSH_KEY_PATH to your real private key file." >&2
             exit 1
           }
+          umask 077
           mkdir -p /tmp/runtime_ssh
-          cp /tmp/ssh/github_ed25519 /tmp/runtime_ssh/github_ed25519
-          if [ -f /tmp/ssh/known_hosts ]; then
-            cp /tmp/ssh/known_hosts /tmp/runtime_ssh/known_hosts
-          fi
           chmod 700 /tmp/runtime_ssh
+          cp /tmp/ssh/github_ed25519 /tmp/runtime_ssh/github_ed25519 || {
+            echo "Cannot read the mounted SSH key; make it readable for the container user (uid 1000)." >&2
+            exit 1
+          }
+          if [ -f /tmp/ssh/known_hosts ]; then
+            cp /tmp/ssh/known_hosts /tmp/runtime_ssh/known_hosts || {
+              echo "Cannot read the mounted known_hosts file." >&2
+              exit 1
+            }
+          fi
           chmod 600 /tmp/runtime_ssh/*
         else
           case "$${GIT_ENABLED:-true}" in
