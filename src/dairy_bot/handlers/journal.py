@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Awaitable, Callable, Iterable, TypeVar
 
 from aiogram import F, Router
-from aiogram.exceptions import TelegramNetworkError
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 from aiogram.filters import Command, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -64,6 +64,12 @@ async def _safe_telegram_request(
         return await op()
     except TelegramNetworkError:
         logger.warning("Telegram request failed during %s", action, exc_info=True)
+    except TelegramBadRequest as exc:
+        if "message is not modified" in str(exc):
+            # Harmless: the message already shows this exact text.
+            logger.debug("Telegram reported an unchanged message during %s", action)
+        else:
+            logger.exception("Unexpected error during %s", action)
     except Exception:  # pragma: no cover - defensive boundary
         logger.exception("Unexpected error during %s", action)
     return None
@@ -225,8 +231,13 @@ async def _save_entry_with_sync(
 ) -> str:
     progress = None
     if status_message is not None:
+        # Telegram rejects an edit that does not change the text ("message is
+        # not modified"); with Git sync disabled the final status can equal the
+        # previous one, so identical consecutive edits are skipped.
+        last_text: list[str | None] = [getattr(status_message, "text", None)]
+
         async def progress(event: JournalSaveProgress) -> None:
-            await _update_save_progress(status_message, event, lang)
+            await _update_save_progress(status_message, event, lang, last_text)
 
     return await run_save_entry_pipeline(
         content,
@@ -671,21 +682,42 @@ async def _answer_and_optionally_edit(message: Message, text: str) -> None:
         await edit(text)
 
 
-async def _edit_status_message(message: Message, text: str) -> None:
+async def _edit_status_message(message: Message, text: str) -> bool:
+    """Edit the status message. Returns True only when Telegram confirmed that the
+    message now shows `text` (edited, or "message is not modified")."""
     edit = getattr(message, "edit_text", None)
     if edit is None:
-        return
-    await _safe_respond("progress status edit", lambda: edit(text))
+        return False
+    try:
+        await edit(text)
+        return True
+    except TelegramBadRequest as exc:
+        if "message is not modified" in str(exc):
+            return True  # it already shows exactly this text
+        logger.exception("Unexpected error during progress status edit")
+    except TelegramNetworkError:
+        logger.warning("Telegram request failed during progress status edit", exc_info=True)
+    except Exception:  # pragma: no cover - defensive boundary
+        logger.exception("Unexpected error during progress status edit")
+    return False
 
 
 async def _update_save_progress(
     message: Message,
     event: JournalSaveProgress,
     lang: str | None,
+    last_text: list[str | None] | None = None,
 ) -> None:
     text = _save_progress_text(event, lang)
-    if text is not None:
-        await _edit_status_message(message, text)
+    if text is None:
+        return
+    if last_text is not None and text == last_text[0]:
+        return  # already confirmed on screen; Telegram would reject the same text
+    confirmed = await _edit_status_message(message, text)
+    if confirmed and last_text is not None:
+        # Remember only confirmed text: after a failed edit the next event with the
+        # same text must try again.
+        last_text[0] = text
 
 
 def _save_progress_text(
