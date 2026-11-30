@@ -173,6 +173,8 @@ def _save_status_key(save_state: str) -> str:
         return "repo_sync_blocked"
     if save_state == "synced":
         return "save_synced"
+    if save_state == "saved":
+        return "save_saved"
     return "save_local_only"
 
 
@@ -692,12 +694,15 @@ def _save_progress_text(
 ) -> str | None:
     if event.event == "repo_sync_blocked":
         return messages.t("repo_sync_blocked", lang)
+    git_line = (
+        [messages.t("progress_git_syncing", lang)] if event.git_enabled else []
+    )
     if event.event == "note_written":
         return _progress_status(
             [
                 messages.t("progress_note_written", lang),
                 messages.t("progress_note_processing", lang),
-                messages.t("progress_git_syncing", lang),
+                *git_line,
             ]
         )
     if event.event == "note_processed":
@@ -706,7 +711,7 @@ def _save_progress_text(
             [
                 messages.t("progress_note_written", lang),
                 messages.t("progress_note_processed", lang).format(summary=summary),
-                messages.t("progress_git_syncing", lang),
+                *git_line,
             ]
         )
     if event.event == "note_failed":
@@ -714,14 +719,14 @@ def _save_progress_text(
             [
                 messages.t("progress_note_written", lang),
                 messages.t("progress_note_failed", lang),
-                messages.t("progress_git_syncing", lang),
+                *git_line,
             ]
         )
     if event.event == "final":
         return _final_progress_status(
             _format_note_enrichment_status(event.note_run, lang),
             event.enrichment_failed,
-            synced=bool(event.synced),
+            synced=bool(event.synced) if event.git_enabled else None,
             lang=lang,
         )
     return None
@@ -757,9 +762,10 @@ def _final_progress_status(
     enrichment_summary: str | None,
     enrichment_failed: bool,
     *,
-    synced: bool,
+    synced: bool | None,
     lang: str | None = None,
 ) -> str:
+    """Render the final progress status; synced=None means Git sync is disabled."""
     if enrichment_failed:
         enrichment_line = messages.t("progress_note_failed", lang)
     else:
@@ -776,18 +782,14 @@ def _final_progress_status(
                 )
             )
         )
-    sync_line = (
-        messages.t("progress_git_synced", lang)
-        if synced
-        else messages.t("progress_git_local_only", lang)
-    )
-    return _progress_status(
-        (
-            messages.t("progress_note_written", lang),
-            enrichment_line,
-            sync_line,
+    lines = [messages.t("progress_note_written", lang), enrichment_line]
+    if synced is not None:
+        lines.append(
+            messages.t("progress_git_synced", lang)
+            if synced
+            else messages.t("progress_git_local_only", lang)
         )
-    )
+    return _progress_status(lines)
 
 
 def _unique_paths(paths: list[Path]) -> list[Path]:

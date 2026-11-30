@@ -36,6 +36,9 @@ def _format_git_error(error: GitCommandError) -> str:
 @dataclass(slots=True)
 class GitSyncResult:
     pushed: bool
+    # False when Git synchronization is disabled (GIT_ENABLED=false): nothing was
+    # committed or pushed, so callers must not report the entry as synced.
+    enabled: bool = True
 
 
 class GitSyncError(RuntimeError):
@@ -214,7 +217,7 @@ class GitService:
     ) -> GitSyncResult:
         """Add changes to the index, create a commit, and push it to remote."""
         if not self.enabled:
-            return GitSyncResult(pushed=True)
+            return GitSyncResult(pushed=False, enabled=False)
 
         try:
             repo = self._ensure_repo()

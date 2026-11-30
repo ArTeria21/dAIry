@@ -15,6 +15,10 @@ MESSAGES = {
         LANG_EN: "✅ Saved and synced.",
         LANG_RU: "✅ Сохранено и синхронизировано.",
     },
+    "save_saved": {
+        LANG_EN: "✅ Saved.",
+        LANG_RU: "✅ Сохранено.",
+    },
     "save_started": {
         LANG_EN: "Saving...",
         LANG_RU: "Сохраняю...",

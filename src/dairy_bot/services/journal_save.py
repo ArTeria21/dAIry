@@ -23,7 +23,8 @@ from dairy_bot.services.toc_service import reconcile_toc
 
 logger = logging.getLogger(__name__)
 
-SaveState = Literal["empty", "blocked", "synced", "local_only"]
+# "saved": written locally with Git sync disabled (nothing to push).
+SaveState = Literal["empty", "blocked", "saved", "synced", "local_only"]
 SaveProgressEvent = Literal[
     "repo_sync_blocked",
     "note_written",
@@ -42,6 +43,8 @@ class JournalSaveProgress:
     note_run: NoteEnrichmentRun | None = None
     enrichment_failed: bool = False
     synced: bool | None = None
+    # False when Git sync is disabled: progress must not mention git at all.
+    git_enabled: bool = True
 
 
 async def save_entry_with_sync(
@@ -68,6 +71,7 @@ async def save_entry_with_sync(
             return "blocked"
 
         current = moment or datetime.now(settings.timezone)
+        git_enabled = bool(getattr(git_service, "enabled", True))
         immediate_enrichment = bool(getattr(settings, "enrichment_enabled", False))
         note_path = await append_entry(
             settings.journal_dir,
@@ -83,7 +87,9 @@ async def save_entry_with_sync(
         enrichment_failed = False
 
         if immediate_enrichment:
-            await _emit(progress, JournalSaveProgress("note_written"))
+            await _emit(
+                progress, JournalSaveProgress("note_written", git_enabled=git_enabled)
+            )
             note_run, enrichment_failed = await _enrich_note(
                 note_path,
                 settings,
@@ -93,12 +99,16 @@ async def save_entry_with_sync(
                 enrichment_paths.append(note_path)
                 await _emit(
                     progress,
-                    JournalSaveProgress("note_processed", note_run=note_run),
+                    JournalSaveProgress(
+                        "note_processed", note_run=note_run, git_enabled=git_enabled
+                    ),
                 )
             elif enrichment_failed:
                 await _emit(
                     progress,
-                    JournalSaveProgress("note_failed", enrichment_failed=True),
+                    JournalSaveProgress(
+                        "note_failed", enrichment_failed=True, git_enabled=git_enabled
+                    ),
                 )
 
         toc_paths = await reconcile_toc_func(
@@ -119,10 +129,12 @@ async def save_entry_with_sync(
                         note_run=note_run,
                         enrichment_failed=enrichment_failed,
                         synced=False,
+                        git_enabled=git_enabled,
                     ),
                 )
             return "local_only"
 
+        result_git_enabled = git_enabled and bool(getattr(result, "enabled", True))
         if immediate_enrichment:
             await _emit(
                 progress,
@@ -130,9 +142,12 @@ async def save_entry_with_sync(
                     "final",
                     note_run=note_run,
                     enrichment_failed=enrichment_failed,
-                    synced=result.pushed,
+                    synced=result.pushed if result_git_enabled else None,
+                    git_enabled=result_git_enabled,
                 ),
             )
+        if not result_git_enabled:
+            return "saved"
         return "synced" if result.pushed else "local_only"
 
 
