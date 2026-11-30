@@ -1,0 +1,103 @@
+"""The base Compose file must start the bot without any SSH key; Git over SSH is an opt-in override."""
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).parents[1]
+BASE = ROOT / "docker-compose.yml"
+OVERRIDE = ROOT / "docker-compose.git-ssh.yml"
+
+
+def _service(path: Path) -> dict:
+    return yaml.safe_load(path.read_text(encoding="utf-8"))["services"]["dairy-bot"]
+
+
+def _startup_script() -> str:
+    command = _service(BASE)["command"]
+    assert command[:2] == ["/bin/sh", "-lc"]
+    # Compose turns "$$" into a literal "$" before the shell sees the script.
+    return command[2].replace("$$", "$")
+
+
+def test_base_compose_mounts_no_ssh_material():
+    service = _service(BASE)
+    assert not any("/tmp/ssh" in str(v) for v in service["volumes"])
+    assert not any("SSH_KEY_PATH" in str(v) or ".ssh" in str(v) for v in service["volumes"])
+    assert "GIT_SSH_COMMAND" not in service["environment"]
+    assert "${HOST_JOURNAL_DIR:-/path/to/obsidian/repo}:/data" in service["volumes"]
+
+
+def test_override_adds_key_known_hosts_and_ssh_command():
+    service = _service(OVERRIDE)
+    volumes = service["volumes"]
+    assert any(v.startswith("${SSH_KEY_PATH:?") and v.endswith(":/tmp/ssh/github_ed25519:ro") for v in volumes)
+    assert any(v.endswith(":/tmp/ssh/known_hosts:ro") for v in volumes)
+    assert "/tmp/runtime_ssh/github_ed25519" in service["environment"]["GIT_SSH_COMMAND"]
+
+
+def _run_startup(tmp_path: Path, *, git_enabled: str | None, key: str | None, known_hosts: bool = True):
+    ssh_dir = tmp_path / "ssh"
+    runtime = tmp_path / "runtime_ssh"
+    ssh_dir.mkdir()
+    if key == "file":
+        (ssh_dir / "github_ed25519").write_text("synthetic-key\n")
+    elif key == "dir":
+        (ssh_dir / "github_ed25519").mkdir()
+    if known_hosts:
+        (ssh_dir / "known_hosts").write_text("synthetic-host\n")
+    script = (
+        _startup_script()
+        .replace("/tmp/runtime_ssh", str(runtime))
+        .replace("/tmp/ssh", str(ssh_dir))
+        .replace("exec /app/.venv/bin/python src/bot.py", "echo BOT_STARTED")
+    )
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    if git_enabled is not None:
+        env["GIT_ENABLED"] = git_enabled
+    proc = subprocess.run(["/bin/sh", "-c", script], env=env, capture_output=True, text=True)
+    return proc, runtime
+
+
+@pytest.mark.parametrize("value", ["false", "False", "FALSE", "0", "no", "off"])
+def test_startup_without_key_and_git_disabled_is_silent(tmp_path, value):
+    proc, runtime = _run_startup(tmp_path, git_enabled=value, key=None)
+    assert proc.returncode == 0
+    assert proc.stdout.strip() == "BOT_STARTED"
+    assert proc.stderr == ""
+    assert not runtime.exists()
+
+
+@pytest.mark.parametrize("value", [None, "true"])
+def test_startup_without_key_and_git_enabled_warns_but_starts(tmp_path, value):
+    proc, _ = _run_startup(tmp_path, git_enabled=value, key=None)
+    assert proc.returncode == 0
+    assert proc.stdout.strip() == "BOT_STARTED"
+    assert "docker-compose.git-ssh.yml" in proc.stderr
+
+
+def test_startup_with_key_prepares_private_runtime_copy(tmp_path):
+    proc, runtime = _run_startup(tmp_path, git_enabled="true", key="file")
+    assert proc.returncode == 0
+    assert proc.stdout.strip() == "BOT_STARTED"
+    assert (runtime / "github_ed25519").read_text() == "synthetic-key\n"
+    assert (runtime / "known_hosts").read_text() == "synthetic-host\n"
+    assert oct((runtime / "github_ed25519").stat().st_mode & 0o777) == "0o600"
+    assert oct(runtime.stat().st_mode & 0o777) == "0o700"
+
+
+def test_startup_with_key_without_known_hosts_still_starts(tmp_path):
+    proc, runtime = _run_startup(tmp_path, git_enabled="true", key="file", known_hosts=False)
+    assert proc.returncode == 0
+    assert (runtime / "github_ed25519").exists()
+    assert not (runtime / "known_hosts").exists()
+
+
+def test_startup_with_key_path_that_is_a_directory_fails_clearly(tmp_path):
+    proc, _ = _run_startup(tmp_path, git_enabled="true", key="dir")
+    assert proc.returncode == 1
+    assert "BOT_STARTED" not in proc.stdout
+    assert "SSH private key is not a file" in proc.stderr

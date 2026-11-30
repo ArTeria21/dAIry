@@ -1,0 +1,16 @@
+# Optional override: Git over SSH for the journal repository
+# (GIT_ENABLED=true with an SSH remote such as git@github.com:you/journal.git).
+#
+# Enable it by listing both files, e.g. in .env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.git-ssh.yml
+#   SSH_KEY_PATH=/absolute/path/to/a/private/key/file
+#
+# Prefer a dedicated deploy key with write access to the journal repository only.
+# Without this override no key is mounted; that is the setup for GIT_ENABLED=false.
+services:
+  dairy-bot:
+    environment:
+      GIT_SSH_COMMAND: "ssh -i /tmp/runtime_ssh/github_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/tmp/runtime_ssh/known_hosts"
+    volumes:
+      - ${SSH_KEY_PATH:?Set SSH_KEY_PATH to your private key file when using docker-compose.git-ssh.yml}:/tmp/ssh/github_ed25519:ro
+      - ${SSH_KNOWN_HOSTS_PATH:-${HOME}/.ssh/known_hosts}:/tmp/ssh/known_hosts:ro
