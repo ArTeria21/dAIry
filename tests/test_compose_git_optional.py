@@ -47,6 +47,7 @@ def _run_startup(
     known_hosts: bool = True,
     unreadable: list[str] | None = None,
     initial_umask: str = "0022",
+    prelude: str = "",
 ):
     ssh_dir = tmp_path / "ssh"
     runtime = tmp_path / "runtime_ssh"
@@ -61,7 +62,7 @@ def _run_startup(
         (ssh_dir / name).chmod(0)
     # The container's initial umask is simulated first; the stand-in for the bot
     # reports the umask it inherits.
-    script = f"umask {initial_umask}\n" + (
+    script = f"umask {initial_umask}\n{prelude}\n" + (
         _startup_script()
         .replace("/tmp/runtime_ssh", str(runtime))
         .replace("/tmp/ssh", str(ssh_dir))
@@ -132,6 +133,30 @@ def test_runtime_key_is_private_even_with_permissive_umask(tmp_path):
     assert proc.stdout.strip() == "BOT_STARTED umask=0000"
     assert oct(runtime.stat().st_mode & 0o777) == "0o700"
     assert oct((runtime / "github_ed25519").stat().st_mode & 0o777) == "0o600"
+
+
+# Shell functions shadow one command so that only that step fails (fault injection).
+FAIL_CHMOD_700 = 'chmod() { if [ "$1" = "700" ]; then return 1; fi; command chmod "$@"; }'
+FAIL_CHMOD_600 = 'chmod() { if [ "$1" = "600" ]; then return 1; fi; command chmod "$@"; }'
+FAIL_MKDIR = "mkdir() { return 1; }"
+
+
+@pytest.mark.parametrize(
+    "prelude", [FAIL_CHMOD_700, FAIL_CHMOD_600, FAIL_MKDIR], ids=["chmod700", "chmod600", "mkdir"]
+)
+def test_any_failure_while_preparing_the_key_stops_startup(tmp_path, prelude):
+    proc, _ = _run_startup(tmp_path, git_enabled="true", key="file", prelude=prelude)
+    assert proc.returncode != 0
+    assert "BOT_STARTED" not in proc.stdout
+
+
+@pytest.mark.parametrize(
+    "prelude", [FAIL_CHMOD_700, FAIL_CHMOD_600, FAIL_MKDIR], ids=["chmod700", "chmod600", "mkdir"]
+)
+def test_key_preparation_faults_do_not_affect_startup_without_key(tmp_path, prelude):
+    proc, _ = _run_startup(tmp_path, git_enabled="false", key=None, prelude=prelude)
+    assert proc.returncode == 0
+    assert proc.stdout.strip() == "BOT_STARTED umask=0022"
 
 
 needs_non_root = pytest.mark.skipif(

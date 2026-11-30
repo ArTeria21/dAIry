@@ -42,6 +42,8 @@ services:
             exit 1
           }
           # Private umask only inside this subshell: the bot keeps the original umask.
+          # No "|| ..." after the subshell: that would disable set -e inside it; a
+          # failing subshell stops the script through the outer set -e.
           (
             set -e
             umask 077
@@ -58,7 +60,7 @@ services:
               }
             fi
             chmod 600 /tmp/runtime_ssh/*
-          ) || exit 1
+          )
         else
           case "$${GIT_ENABLED:-true}" in
             [Ff]alse|FALSE|0|[Nn]o|NO|[Oo]ff|OFF) ;;
